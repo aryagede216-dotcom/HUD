@@ -5,34 +5,59 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+concurrency:
+  group: build-png-hook-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-15-intel
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install ldid for iOS signing
-        run: brew install ldid
+      - name: Periksa file sumber
+        run: |
+          echo "--- File .mm / .m di repo ---"
+          find . -type f \( -name "*.mm" -o -name "*.m" \) -not -path "./.git/*" | sort
+          echo "-----------------------------"
+          if [ ! -f gta6_png_hook.mm ]; then
+            echo "Error: gta6_png_hook.mm tidak ada di root repo."
+            exit 1
+          fi
 
       - name: Compile libgta6_png_hook.dylib (arm64)
         run: |
           SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
-          clang -arch arm64 \
+          xcrun --sdk iphoneos clang++ \
+            -std=c++17 \
+            -ObjC++ \
+            -fobjc-arc \
+            -O2 \
+            -arch arm64 \
             -isysroot "$SDK_PATH" \
             -miphoneos-version-min=13.0 \
-            -dynamiclib -fobjc-arc -O2 \
+            -dynamiclib \
+            -install_name @rpath/libgta6_png_hook.dylib \
             -framework Foundation \
+            -framework UIKit \
             -framework CoreGraphics \
             -framework ImageIO \
             -framework Metal \
+            -framework QuartzCore \
             gta6_png_hook.mm -o libgta6_png_hook.dylib
-          ldid -S libgta6_png_hook.dylib
+
+      - name: Sign (ad-hoc)
+        run: |
+          codesign --force --sign - libgta6_png_hook.dylib
           file libgta6_png_hook.dylib
+          lipo -info libgta6_png_hook.dylib
 
       - name: Upload compiled dylib
         uses: actions/upload-artifact@v4
         with:
           name: libgta6_png_hook
           path: libgta6_png_hook.dylib
+          if-no-files-found: error
